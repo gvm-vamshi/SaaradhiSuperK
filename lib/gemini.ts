@@ -240,7 +240,9 @@ async function callGemini(model: string, apiKey: string, body: string): Promise<
       return null;
     }
     const data = await retry.json();
-    return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
+    const cand = data?.candidates?.[0];
+    if (cand?.finishReason === 'MAX_TOKENS') { console.error(`Gemini truncated (MAX_TOKENS) [${model}]`); return null; }
+    return cand?.content?.parts?.[0]?.text?.trim() || null;
   }
 
   if (!response.ok) {
@@ -250,7 +252,9 @@ async function callGemini(model: string, apiKey: string, body: string): Promise<
   }
 
   const data = await response.json();
-  return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
+  const cand = data?.candidates?.[0];
+  if (cand?.finishReason === 'MAX_TOKENS') { console.error(`Gemini truncated (MAX_TOKENS) [${model}]`); return null; }
+  return cand?.content?.parts?.[0]?.text?.trim() || null;
 }
 
 export async function generateBotReply(ticket: {
@@ -281,7 +285,7 @@ Write a reply following the response framework (Greet → Acknowledge → Explai
   const body = JSON.stringify({
     system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
     contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: { maxOutputTokens: 250, temperature: 0.4 },
+    generationConfig: { maxOutputTokens: 800, temperature: 0.4 },
   });
 
   const models = [
