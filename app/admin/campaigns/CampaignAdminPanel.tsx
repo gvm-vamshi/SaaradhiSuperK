@@ -7,21 +7,19 @@ import { Plus, Upload, Power } from 'lucide-react';
 import { createCampaign, setCampaignActive, uploadContacts } from './actions';
 import type { Campaign } from '@/lib/campaign';
 
-function parseCSV(text: string): { store_code: string; customer_name: string; customer_phone: string }[] {
+// CSV format: store_name, customer_phone  (header row required).
+// Phone is taken as the LAST column, so store names containing commas still parse.
+function parseCSV(text: string): { store_name: string; customer_phone: string }[] {
   const lines = text.split(/\r?\n/).filter(l => l.trim());
   if (!lines.length) return [];
-  const header = lines[0].toLowerCase().split(',').map(h => h.trim());
-  const iStore = header.findIndex(h => h.includes('store'));
-  const iName = header.findIndex(h => h.includes('name'));
-  const iPhone = header.findIndex(h => h.includes('phone') || h.includes('mobile') || h.includes('number'));
-  const out = [];
+  const out: { store_name: string; customer_phone: string }[] = [];
+  // Skip the header row (line 0).
   for (let i = 1; i < lines.length; i++) {
     const cols = lines[i].split(',');
-    out.push({
-      store_code: (cols[iStore] || '').trim(),
-      customer_name: (iName >= 0 ? cols[iName] : '')?.trim() || '',
-      customer_phone: (cols[iPhone] || '').trim(),
-    });
+    if (cols.length < 2) continue;
+    const phone = (cols[cols.length - 1] || '').trim();
+    const store_name = cols.slice(0, cols.length - 1).join(',').trim();
+    out.push({ store_name, customer_phone: phone });
   }
   return out;
 }
@@ -53,7 +51,14 @@ export function CampaignAdminPanel({ campaigns, selectedId }: { campaigns: Campa
       if (!rows.length) { setMsg('CSV empty or no rows.'); return; }
       start(async () => {
         const r = await uploadContacts(selectedId, rows);
-        setMsg(r.error ? `Error: ${r.error}` : `Uploaded ${r.inserted} contacts.`);
+        if (r.error) {
+          setMsg(`Error: ${r.error}`);
+        } else {
+          const skipped = r.unmatched && r.unmatched.length
+            ? ` Skipped ${r.unmatched.length} unmatched store name(s): ${r.unmatched.slice(0, 3).join(', ')}${r.unmatched.length > 3 ? '…' : ''}`
+            : '';
+          setMsg(`Uploaded ${r.inserted} contacts.${skipped}`);
+        }
         router.refresh();
       });
     };
@@ -102,7 +107,7 @@ export function CampaignAdminPanel({ campaigns, selectedId }: { campaigns: Campa
         {campaigns.length === 0 && <div className="py-3 text-sm text-slate-400">No campaigns yet.</div>}
       </div>
 
-      <div className="text-xs text-slate-400">CSV columns: <b>store_code, customer_name, customer_phone</b>. Select a campaign (above) before uploading.</div>
+      <div className="text-xs text-slate-400">CSV columns: <b>store_name, customer_phone</b> (include a header row). Store name must match a store exactly. Select a campaign (above) before uploading.</div>
       {msg && <div className="text-sm text-slate-600">{msg}</div>}
     </div>
   );

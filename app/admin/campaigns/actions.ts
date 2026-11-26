@@ -32,22 +32,36 @@ export async function setCampaignActive(id: number, active: boolean) {
   return { ok: true };
 }
 
-// rows: [{ store_code, customer_name, customer_phone }]
-export async function uploadContacts(campaignId: number, rows: { store_code: string; customer_name: string; customer_phone: string }[]) {
+// rows: [{ store_name, customer_phone }]
+// Resolves store_name -> stores.code; rows whose store name doesn't match are skipped.
+export async function uploadContacts(campaignId: number, rows: { store_name: string; customer_phone: string }[]) {
   const supabase = await createClient();
   const user = await requireAdmin(supabase);
   if (!user) return { error: 'Admin only.' };
 
-  const clean = (rows || [])
-    .map(r => ({
-      campaign_id: campaignId,
-      store_code: String(r.store_code || '').trim(),
-      customer_name: String(r.customer_name || '').trim() || null,
-      customer_phone: String(r.customer_phone || '').replace(/[^\d+]/g, ''),
-      status: 'Pending',
-    }))
-    .filter(r => r.store_code && r.customer_phone);
-  if (!clean.length) return { error: 'No valid rows (need store_code and customer_phone).' };
+  // Build a name -> code lookup from the stores table (case-insensitive, trimmed).
+  const { data: stores } = await supabase.from('stores').select('code, name');
+  const byName = new Map<string, string>();
+  for (const s of stores || []) {
+    if (s.name) byName.set(String(s.name).trim().toLowerCase(), s.code);
+  }
+
+  const clean: { campaign_id: number; store_code: string; customer_name: null; customer_phone: string; status: string }[] = [];
+  const unmatched = new Set<string>();
+
+  for (const r of rows || []) {
+    const name = String(r.store_name || '').trim();
+    const phone = String(r.customer_phone || '').replace(/[^\d+]/g, '');
+    if (!name || !phone) continue;
+    const code = byName.get(name.toLowerCase());
+    if (!code) { unmatched.add(name); continue; }
+    clean.push({ campaign_id: campaignId, store_code: code, customer_name: null, customer_phone: phone, status: 'Pending' });
+  }
+
+  if (!clean.length) {
+    const hint = unmatched.size ? ` Unmatched store names: ${[...unmatched].slice(0, 5).join(', ')}${unmatched.size > 5 ? '…' : ''}` : '';
+    return { error: `No valid rows (need a matching store_name and customer_phone).${hint}` };
+  }
 
   let inserted = 0;
   const CH = 500;
@@ -57,5 +71,5 @@ export async function uploadContacts(campaignId: number, rows: { store_code: str
     if (error) return { error: error.message, inserted };
     inserted += count || clean.slice(i, i + CH).length;
   }
-  return { ok: true, inserted };
+  return { ok: true, inserted, unmatched: [...unmatched] };
 }
