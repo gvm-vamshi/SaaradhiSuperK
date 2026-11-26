@@ -4,7 +4,7 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Phone, Check } from 'lucide-react';
-import { logCall, setOutcome, requestMore } from './actions';
+import { logCall, setOutcome, requestMore } from '../actions';
 import { statusColor, type Contact, type CallStatus } from '@/lib/campaign';
 
 const OUTCOMES: CallStatus[] = ['Connected', 'Interested', 'No answer', 'Not interested'];
