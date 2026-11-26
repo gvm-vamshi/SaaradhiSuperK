@@ -2,17 +2,18 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { BarChart3, Store, Ticket, Users, Settings, UserCog, CalendarDays, PackagePlus } from 'lucide-react';
+import { BarChart3, Store, Ticket, Users, Settings, UserCog, CalendarDays, PackagePlus, PhoneCall } from 'lucide-react';
 
 const TABS = [
-  { href: '/admin',         label: 'Dashboard',      icon: <BarChart3 size={14} /> },
-  { href: '/admin/stores',  label: 'Stores',         icon: <Store size={14} /> },
-  { href: '/admin/tickets', label: 'All Tickets',    icon: <Ticket size={14} /> },
-  { href: '/admin/users',   label: 'Users',          icon: <Users size={14} /> },
-  { href: '/admin/routing', label: 'Routing',        icon: <Settings size={14} /> },
-  { href: '/admin/spocs',   label: 'SPOCs',          icon: <UserCog size={14} /> },
-  { href: '/admin/daily',   label: 'Daily Messages', icon: <CalendarDays size={14} /> },
-  { href: '/admin/bulk',    label: 'Bulk Orders',    icon: <PackagePlus size={14} /> },
+  { href: '/admin',          label: 'Dashboard',      icon: <BarChart3 size={14} /> },
+  { href: '/admin/stores',   label: 'Stores',         icon: <Store size={14} /> },
+  { href: '/admin/tickets',  label: 'All Tickets',    icon: <Ticket size={14} /> },
+  { href: '/admin/users',    label: 'Users',          icon: <Users size={14} /> },
+  { href: '/admin/routing',  label: 'Routing',        icon: <Settings size={14} /> },
+  { href: '/admin/spocs',    label: 'SPOCs',          icon: <UserCog size={14} /> },
+  { href: '/admin/daily',    label: 'Daily Messages', icon: <CalendarDays size={14} /> },
+  { href: '/admin/bulk',     label: 'Bulk Orders',    icon: <PackagePlus size={14} /> },
+  { href: '/admin/campaigns', label: 'Campaigns',     icon: <PhoneCall size={14} /> },
 ];
 
 export function AdminTabs() {
