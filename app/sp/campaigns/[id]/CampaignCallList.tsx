@@ -8,9 +8,6 @@ import { logCall, setOutcome, requestMore } from '../actions';
 import { statusColor, type Contact, type CallStatus } from '@/lib/campaign';
 
 const OUTCOMES: CallStatus[] = ['Connected', 'Interested', 'No answer', 'Not interested'];
-const OUTCOME_TE: Record<string, string> = {
-  Connected: 'మాట్లాడాను', Interested: 'ఆసక్తి ఉంది', 'No answer': 'ఎత్తలేదు', 'Not interested': 'వద్దు',
-};
 
 export function CampaignCallList({
   campaignId, contacts, unlocked, total,
@@ -50,7 +47,7 @@ export function CampaignCallList({
   return (
     <div className="space-y-3">
       <div className="text-sm text-slate-500">
-        {calledCount} / {rows.length} called · మొత్తం {total} లో {Math.min(unlocked, total)} unlocked
+        {calledCount} / {rows.length} called
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
@@ -79,7 +76,7 @@ export function CampaignCallList({
                   {OUTCOMES.map(o => (
                     <button key={o} onClick={() => outcome(c, o)}
                       className={`text-xs px-2.5 py-1 rounded-full border ${c.status === o ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-600 border-slate-200'}`}>
-                      {OUTCOME_TE[o]}
+                      {o}
                     </button>
                   ))}
                 </div>
@@ -87,7 +84,7 @@ export function CampaignCallList({
             </div>
           );
         })}
-        {rows.length === 0 && <div className="p-8 text-center text-slate-500">ఈ campaign కి numbers లేవు.</div>}
+        {rows.length === 0 && <div className="p-8 text-center text-slate-500">No numbers in this campaign.</div>}
       </div>
 
       {err && <div className="bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-lg px-4 py-2">{err}</div>}
@@ -95,11 +92,11 @@ export function CampaignCallList({
       {moreAvailable && (
         <button onClick={more} disabled={pending || !allCalled}
           className="w-full bg-red-600 text-white font-semibold py-3 rounded-xl hover:bg-red-700 disabled:opacity-50">
-          {allCalled ? 'తర్వాతి 20 numbers · Request next 20' : 'మిగిలిన numbers కి call చేసి తర్వాతి 20 పొందండి'}
+          {allCalled ? 'Request next 20' : 'Finish calling the current numbers to unlock the next 20'}
         </button>
       )}
       {!moreAvailable && allCalled && rows.length > 0 && (
-        <div className="text-center text-sm text-green-700 font-medium">🎉 అన్ని numbers పూర్తయ్యాయి! Thank you!</div>
+        <div className="text-center text-sm text-green-700 font-medium">🎉 All numbers completed. Thank you!</div>
       )}
     </div>
   );
