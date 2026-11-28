@@ -1,4 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
+import { after } from 'next/server';
+import { notifyStore } from '@/lib/push';
 import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
@@ -54,7 +56,7 @@ async function handleBulkAction(payload: any): Promise<Response> {
     .eq('id', id);
 
   const { data: o } = await db.from('bulk_orders')
-    .select('order_code, store_name, delivery_date, items, line_count, total_qty, status')
+    .select('order_code, store_name, store_code, delivery_date, items, line_count, total_qty, status')
     .eq('id', id).single();
 
   const responseUrl: string = payload.response_url;
@@ -85,6 +87,17 @@ async function handleBulkAction(payload: any): Promise<Response> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ replace_original: true, blocks }),
+    });
+  }
+
+  // Push: notify the store partner of the Slack decision.
+  if (o?.store_code) {
+    after(async () => {
+      await notifyStore(o.store_code, {
+        title: `Bulk order ${status.toLowerCase()}`,
+        body: `${o.order_code}: your bulk request is now ${status}.`,
+        path: '/sp/bulk',
+      });
     });
   }
   return new Response('', { status: 200 });
@@ -176,6 +189,19 @@ export async function POST(req: Request) {
       });
       return new Response('', { status: 200 });
     }
+
+    // Push: notify the store partner that an agent replied from Slack.
+    after(async () => {
+      const { data: t } = await db
+        .from('tickets').select('store_code, ticket_code').eq('id', ticketId).single();
+      if (t?.store_code) {
+        await notifyStore(t.store_code, {
+          title: 'New reply on your ticket',
+          body: `${t.ticket_code}: tap to view the response.`,
+          path: `/sp/tickets/${ticketId}`,
+        });
+      }
+    });
   }
 
   const patch: Record<string, unknown> = {};

@@ -1,7 +1,10 @@
 'use server';
 
 import { redirect } from 'next/navigation';
+import { after } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { notifyStore } from '@/lib/push';
 import { generateBotReply } from '@/lib/gemini';
 import { getSpocRouting } from '@/lib/spoc-routing';
 import type { TicketStatus } from '@/lib/types';
@@ -136,6 +139,22 @@ export async function postMessage(ticketId: number, body: string) {
   });
 
   if (error) return { error: error.message };
+
+  // Push: notify the store partner when someone other than the SP replies.
+  if (senderRole !== 'sp') {
+    after(async () => {
+      const dbAdmin = createAdminClient();
+      const { data: t } = await dbAdmin
+        .from('tickets').select('store_code, ticket_code').eq('id', ticketId).single();
+      if (t?.store_code) {
+        await notifyStore(t.store_code, {
+          title: 'New reply on your ticket',
+          body: `${t.ticket_code}: tap to view the response.`,
+          path: `/sp/tickets/${ticketId}`,
+        });
+      }
+    });
+  }
   return { ok: true };
 }
 

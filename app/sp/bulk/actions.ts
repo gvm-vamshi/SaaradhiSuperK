@@ -1,7 +1,10 @@
 // app/sp/bulk/actions.ts
 'use server';
 
+import { after } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { notifyStore } from '@/lib/push';
 import { pickOpenDeliveryDates } from '@/lib/bulk';
 import type { SkuHit, CartItem } from '@/lib/bulk';
 
@@ -109,6 +112,20 @@ export async function updateBulkStatus(id: number, status: 'Approved' | 'Rejecte
     .update({ status, decided_at: new Date().toISOString(), decided_by: user.id })
     .eq('id', id);
   if (error) return { error: error.message };
+
+  // Push: notify the store partner of the decision.
+  after(async () => {
+    const dbAdmin = createAdminClient();
+    const { data: o } = await dbAdmin
+      .from('bulk_orders').select('store_code, order_code').eq('id', id).single();
+    if (o?.store_code) {
+      await notifyStore(o.store_code, {
+        title: `Bulk order ${status.toLowerCase()}`,
+        body: `${o.order_code}: your bulk request is now ${status}.`,
+        path: '/sp/bulk',
+      });
+    }
+  });
   return { ok: true };
 }
 
@@ -120,7 +137,7 @@ export async function confirmBulkItems(id: number, confirmedIds: string[]) {
   const { data: me } = await supabase.from('profiles').select('role').eq('id', user.id).single();
   if (!me || (me.role !== 'admin' && me.role !== 'agent')) return { error: 'Not allowed.' };
 
-  const { data: order } = await supabase.from('bulk_orders').select('items').eq('id', id).single();
+  const { data: order } = await supabase.from('bulk_orders').select('items, store_code, order_code').eq('id', id).single();
   if (!order) return { error: 'Order not found.' };
   const set = new Set(confirmedIds.map(String));
   const items = (order.items || []).map((it: any) => ({ ...it, confirmed: set.has(String(it.id)) }));
@@ -133,6 +150,17 @@ export async function confirmBulkItems(id: number, confirmedIds: string[]) {
     .update({ items, status, decided_at: new Date().toISOString(), decided_by: user.id })
     .eq('id', id);
   if (error) return { error: error.message };
+
+  // Push: notify the store partner of the (partial) confirmation result.
+  after(async () => {
+    if (order?.store_code) {
+      await notifyStore(order.store_code, {
+        title: `Bulk order ${status.toLowerCase()}`,
+        body: `${order.order_code}: your bulk request is now ${status}.`,
+        path: '/sp/bulk',
+      });
+    }
+  });
   return { ok: true, status };
 }
 

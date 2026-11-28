@@ -1,7 +1,10 @@
 // app/admin/campaigns/actions.ts
 'use server';
 
+import { after } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
+import { notifyStores } from '@/lib/push';
 
 async function requireAdmin(supabase: any) {
   const { data: { user } } = await supabase.auth.getUser();
@@ -29,6 +32,22 @@ export async function setCampaignActive(id: number, active: boolean) {
   if (active) await supabase.from('campaigns').update({ active: false }).neq('id', id);
   const { error } = await supabase.from('campaigns').update({ active }).eq('id', id);
   if (error) return { error: error.message };
+
+  // Push: when a campaign goes live, notify the stores that have contacts in it.
+  if (active) {
+    after(async () => {
+      const admin = createAdminClient();
+      const { data: rows } = await admin
+        .from('campaign_contacts').select('store_code').eq('campaign_id', id);
+      const codes = [...new Set((rows || []).map((r: { store_code: string }) => r.store_code))];
+      const { data: camp } = await admin.from('campaigns').select('name').eq('id', id).single();
+      await notifyStores(codes, {
+        title: 'New calling campaign',
+        body: `${camp?.name ?? 'A campaign'} is live. Open Mitra to start calling.`,
+        path: '/sp/campaigns',
+      });
+    });
+  }
   return { ok: true };
 }
 
@@ -39,7 +58,6 @@ export async function uploadContacts(campaignId: number, rows: { store_name: str
   const user = await requireAdmin(supabase);
   if (!user) return { error: 'Admin only.' };
 
-  // Build a name -> code lookup from the stores table (case-insensitive, trimmed).
   const { data: stores } = await supabase.from('stores').select('code, name');
   const byName = new Map<string, string>();
   for (const s of stores || []) {
