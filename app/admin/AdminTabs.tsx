@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { BarChart3, Store, Ticket, Users, Settings, UserCog, CalendarDays, PackagePlus, PhoneCall } from 'lucide-react';
+import { BarChart3, Store, Ticket, Users, Settings, UserCog, CalendarDays, PackagePlus, PhoneCall, Bell } from 'lucide-react';
 
 const TABS = [
   { href: '/admin',          label: 'Dashboard',      icon: <BarChart3 size={14} /> },
@@ -14,6 +14,7 @@ const TABS = [
   { href: '/admin/daily',    label: 'Daily Messages', icon: <CalendarDays size={14} /> },
   { href: '/admin/bulk',     label: 'Bulk Orders',    icon: <PackagePlus size={14} /> },
   { href: '/admin/campaigns', label: 'Campaigns',     icon: <PhoneCall size={14} /> },
+  { href: '/admin/notify',   label: 'Notify',         icon: <Bell size={14} /> },
 ];
 
 export function AdminTabs() {
