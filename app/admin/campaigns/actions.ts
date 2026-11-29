@@ -91,3 +91,16 @@ export async function uploadContacts(campaignId: number, rows: { store_name: str
   }
   return { ok: true, inserted, unmatched: [...unmatched] };
 }
+
+// Edit an existing campaign's name and/or offer description.
+export async function updateCampaign(id: number, name: string, description: string) {
+  const supabase = await createClient();
+  const user = await requireAdmin(supabase);
+  if (!user) return { error: 'Admin only.' };
+  const { error } = await supabase
+    .from('campaigns')
+    .update({ name: name.trim(), description: description.trim() })
+    .eq('id', id);
+  if (error) return { error: error.message };
+  return { ok: true };
+}

@@ -3,18 +3,16 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, Upload, Power } from 'lucide-react';
-import { createCampaign, setCampaignActive, uploadContacts } from './actions';
+import { Plus, Upload, Power, Pencil, Check, X } from 'lucide-react';
+import { createCampaign, setCampaignActive, uploadContacts, updateCampaign } from './actions';
 import type { Campaign } from '@/lib/campaign';
 
 // CSV format: store_name, customer_phone  (header row required).
-// Phone is taken as the LAST column, so store names containing commas still parse.
 function parseCSV(text: string): { store_name: string; customer_phone: string }[] {
   const lines = text.split(/\r?\n/).filter(l => l.trim());
   if (!lines.length) return [];
   const out: { store_name: string; customer_phone: string }[] = [];
-  // Skip the header row (line 0).
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = 1; i < lines.length; i++) { // skip header
     const cols = lines[i].split(',');
     if (cols.length < 2) continue;
     const phone = (cols[cols.length - 1] || '').trim();
@@ -24,12 +22,19 @@ function parseCSV(text: string): { store_name: string; customer_phone: string }[
   return out;
 }
 
+const UPLOAD_CHUNK = 1000;
+
 export function CampaignAdminPanel({ campaigns, selectedId }: { campaigns: Campaign[]; selectedId: number | null }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
   const [msg, setMsg] = useState('');
+
+  // inline edit state
+  const [editId, setEditId] = useState<number | null>(null);
+  const [eName, setEName] = useState('');
+  const [eDesc, setEDesc] = useState('');
 
   function create() {
     if (!name.trim()) return;
@@ -42,6 +47,17 @@ export function CampaignAdminPanel({ campaigns, selectedId }: { campaigns: Campa
   function toggle(c: Campaign) {
     start(async () => { await setCampaignActive(c.id, !c.active); router.refresh(); });
   }
+  function startEdit(c: Campaign) {
+    setEditId(c.id); setEName(c.name); setEDesc(c.description || ''); setMsg('');
+  }
+  function saveEdit() {
+    if (editId == null || !eName.trim()) return;
+    start(async () => {
+      const r = await updateCampaign(editId, eName, eDesc);
+      if (r.error) setMsg(r.error);
+      else { setMsg('Campaign updated.'); setEditId(null); router.refresh(); }
+    });
+  }
   function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file || !selectedId) return;
@@ -50,15 +66,20 @@ export function CampaignAdminPanel({ campaigns, selectedId }: { campaigns: Campa
       const rows = parseCSV(String(reader.result || ''));
       if (!rows.length) { setMsg('CSV empty or no rows.'); return; }
       start(async () => {
-        const r = await uploadContacts(selectedId, rows);
-        if (r.error) {
-          setMsg(`Error: ${r.error}`);
-        } else {
-          const skipped = r.unmatched && r.unmatched.length
-            ? ` Skipped ${r.unmatched.length} unmatched store name(s): ${r.unmatched.slice(0, 3).join(', ')}${r.unmatched.length > 3 ? '…' : ''}`
-            : '';
-          setMsg(`Uploaded ${r.inserted} contacts.${skipped}`);
+        let inserted = 0;
+        const unmatched = new Set<string>();
+        for (let i = 0; i < rows.length; i += UPLOAD_CHUNK) {
+          const chunk = rows.slice(i, i + UPLOAD_CHUNK);
+          setMsg(`Uploading… ${Math.min(i + chunk.length, rows.length)} / ${rows.length}`);
+          const r = await uploadContacts(selectedId, chunk);
+          if (r.error) { setMsg(`Error after ${inserted} contacts: ${r.error}`); router.refresh(); return; }
+          inserted += r.inserted || 0;
+          (r.unmatched || []).forEach(u => unmatched.add(u));
         }
+        const skipped = unmatched.size
+          ? ` Skipped ${unmatched.size} unmatched store name(s): ${[...unmatched].slice(0, 3).join(', ')}${unmatched.size > 3 ? '…' : ''}`
+          : '';
+        setMsg(`Uploaded ${inserted} contacts.${skipped}`);
         router.refresh();
       });
     };
@@ -83,25 +104,53 @@ export function CampaignAdminPanel({ campaigns, selectedId }: { campaigns: Campa
         </div>
       </div>
 
-      {/* Campaign list + activate + upload */}
+      {/* Campaign list */}
       <div className="divide-y divide-slate-100">
         {campaigns.map(c => (
-          <div key={c.id} className="py-2 flex items-center justify-between gap-3 flex-wrap">
-            <a href={`?c=${c.id}`} className={`text-sm ${selectedId === c.id ? 'font-semibold text-slate-900' : 'text-slate-600'}`}>
-              {c.name} {c.active && <span className="text-xs text-green-600">● active</span>}
-            </a>
-            <div className="flex items-center gap-2">
-              {selectedId === c.id && (
-                <label className="flex items-center gap-1 bg-emerald-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg hover:bg-emerald-700 cursor-pointer">
-                  <Upload size={13} /> Upload CSV
-                  <input type="file" accept=".csv,text/csv" className="hidden" onChange={onFile} />
-                </label>
-              )}
-              <button onClick={() => toggle(c)} disabled={pending}
-                className={`flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg ${c.active ? 'bg-rose-100 text-rose-700' : 'bg-green-100 text-green-700'}`}>
-                <Power size={13} /> {c.active ? 'Deactivate' : 'Activate'}
-              </button>
-            </div>
+          <div key={c.id} className="py-2">
+            {editId === c.id ? (
+              <div className="flex flex-col gap-2">
+                <input value={eName} onChange={e => setEName(e.target.value)} placeholder="Campaign name"
+                  className="px-3 py-2 border border-slate-200 rounded-lg text-sm" />
+                <textarea value={eDesc} onChange={e => setEDesc(e.target.value)} placeholder="Offer details (shown to SP)" rows={2}
+                  className="px-3 py-2 border border-slate-200 rounded-lg text-sm" />
+                <div className="flex gap-2">
+                  <button onClick={saveEdit} disabled={pending}
+                    className="flex items-center gap-1 bg-slate-800 text-white text-xs font-semibold px-3 py-1.5 rounded-lg hover:bg-slate-900 disabled:opacity-50">
+                    <Check size={13} /> Save
+                  </button>
+                  <button onClick={() => setEditId(null)}
+                    className="flex items-center gap-1 bg-slate-100 text-slate-600 text-xs font-semibold px-3 py-1.5 rounded-lg hover:bg-slate-200">
+                    <X size={13} /> Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="min-w-0">
+                  <a href={`?c=${c.id}`} className={`text-sm ${selectedId === c.id ? 'font-semibold text-slate-900' : 'text-slate-600'}`}>
+                    {c.name} {c.active && <span className="text-xs text-green-600">● active</span>}
+                  </a>
+                  {c.description && <div className="text-xs text-slate-400 truncate max-w-md">{c.description}</div>}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => startEdit(c)}
+                    className="flex items-center gap-1 bg-slate-100 text-slate-700 text-xs font-semibold px-3 py-1.5 rounded-lg hover:bg-slate-200">
+                    <Pencil size={13} /> Edit
+                  </button>
+                  {selectedId === c.id && (
+                    <label className="flex items-center gap-1 bg-emerald-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg hover:bg-emerald-700 cursor-pointer">
+                      <Upload size={13} /> Upload CSV
+                      <input type="file" accept=".csv,text/csv" className="hidden" onChange={onFile} />
+                    </label>
+                  )}
+                  <button onClick={() => toggle(c)} disabled={pending}
+                    className={`flex items-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg ${c.active ? 'bg-rose-100 text-rose-700' : 'bg-green-100 text-green-700'}`}>
+                    <Power size={13} /> {c.active ? 'Deactivate' : 'Activate'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ))}
         {campaigns.length === 0 && <div className="py-3 text-sm text-slate-400">No campaigns yet.</div>}
