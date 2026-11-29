@@ -27,7 +27,6 @@ export function CampaignCallList({
       setRows(rs => rs.map(r => r.id === c.id
         ? { ...r, call_count: (r.call_count || 0) + 1, status: r.status === 'Pending' ? 'Called' : r.status }
         : r));
-      // open dialer after logging
       window.location.href = `tel:${c.customer_phone}`;
     });
   }
@@ -57,11 +56,10 @@ export function CampaignCallList({
             <div key={c.id} className="p-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="font-medium text-slate-900 flex items-center gap-2">
-                    {done && <Check size={15} className="text-green-600" />}
-                    {c.customer_name || 'Customer'}
+                  <div className="font-semibold text-lg text-slate-900 flex items-center gap-2">
+                    {done && <Check size={16} className="text-green-600" />}
+                    {c.customer_phone}
                   </div>
-                  <div className="text-sm text-slate-500">{c.customer_phone}</div>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className={`text-xs px-2 py-0.5 rounded-full ${statusColor[c.status] || ''}`}>{c.status}</span>
