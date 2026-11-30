@@ -2,9 +2,12 @@
 
 import { useState, useMemo, useTransition } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { CheckCircle2, ChevronRight, Send } from 'lucide-react';
 import type { Category, KbEntry } from '@/lib/types';
 import { createTicket } from '../actions';
+import { ImagePicker } from '@/app/components/ImagePicker';
+import { uploadTicketImages } from '@/lib/ticket-upload';
 
 function groupByCategory(cats: Category[]) {
   const map: Record<string, { items: Category[]; te: string | null }> = {};
@@ -20,12 +23,14 @@ type Step = 'category' | 'subcategory' | 'describe';
 export function NewTicketWizard({ categories }: { categories: Category[]; kb: KbEntry[] }) {
   const grouped = useMemo(() => groupByCategory(categories), [categories]);
   const categoryNames = Object.keys(grouped);
+  const router = useRouter();
 
   const [step, setStep]         = useState<Step>('category');
   const [category, setCategory] = useState('');
   const [sub, setSub]           = useState('');
   const [otherTitle, setOtherTitle] = useState('');
   const [desc, setDesc]         = useState('');
+  const [files, setFiles]       = useState<File[]>([]);
   const [error, setError]       = useState('');
   const [isPending, startTransition] = useTransition();
 
@@ -37,13 +42,17 @@ export function NewTicketWizard({ categories }: { categories: Category[]; kb: Kb
   const submit = () => {
     setError('');
     startTransition(async () => {
+      let paths: string[] = [];
+      try { if (files.length) paths = await uploadTicketImages(files); }
+      catch { setError('Image upload failed. Try a smaller photo.'); return; }
       const res = await createTicket({
         category,
         sub_category: sub,
         other_title: isOther ? otherTitle.trim() : null,
         description: desc.trim(),
-      });
+      }, paths);
       if (res && 'error' in res) setError(res.error || 'Failed to create ticket.');
+      else if (res && 'id' in res) router.push(`/sp/tickets/${res.id}`);
     });
   };
 
@@ -161,6 +170,11 @@ export function NewTicketWizard({ categories }: { categories: Category[]; kb: Kb
               {isOther
                 ? `${desc.length} characters · minimum 15 for "Other"`
                 : `${desc.length} characters`}
+            </div>
+
+            <div className="mt-4">
+              <div className="text-xs font-semibold text-slate-500 uppercase mb-2">Add photos (optional, up to 3) · ఫోటోలు జోడించండి</div>
+              <ImagePicker files={files} onChange={setFiles} max={3} disabled={isPending} />
             </div>
 
             {error && <div className="text-rose-600 text-sm bg-rose-50 p-2 rounded mt-3">{error}</div>}

@@ -7,6 +7,8 @@ import { MessageSquare, Send, Phone, UserCog } from 'lucide-react';
 import { priorityColor, statusColor, formatDate, type Ticket, type TicketMessage, type TicketStatus } from '@/lib/types';
 import { postMessage, updateTicketStatus } from '@/app/sp/tickets/actions';
 import { reassignTicket } from '@/app/admin/routing/actions';
+import { ImagePicker } from '@/app/components/ImagePicker';
+import { uploadTicketImages } from '@/lib/ticket-upload';
 
 interface Props {
   ticket: Ticket;
@@ -19,6 +21,8 @@ interface Props {
   hidePriority?: boolean;
   agents?: { id: string; full_name: string }[];
   assignedName?: string;
+  descAttachments?: string[];
+  messageAttachments?: Record<number, string[]>;
 }
 
 function pendingAge(createdAt: string): string {
@@ -29,19 +33,37 @@ function pendingAge(createdAt: string): string {
   return `${hours} hour${hours !== 1 ? 's' : ''}`;
 }
 
-export function TicketDetail({ ticket, messages, senderNames, storeName, storePhone, backHref, canManage, hidePriority, agents, assignedName }: Props) {
+function Thumbs({ urls }: { urls: string[] }) {
+  if (!urls || !urls.length) return null;
+  return (
+    <div className="flex gap-2 flex-wrap mt-2">
+      {urls.map((u, i) => (
+        <a key={i} href={u} target="_blank" rel="noopener noreferrer">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={u} alt="attachment" className="w-24 h-24 object-cover rounded-lg border border-slate-200 hover:opacity-90" />
+        </a>
+      ))}
+    </div>
+  );
+}
+
+export function TicketDetail({ ticket, messages, senderNames, storeName, storePhone, backHref, canManage, hidePriority, agents, assignedName, descAttachments, messageAttachments }: Props) {
   const [reply, setReply] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState('');
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
 
   const send = () => {
-    if (!reply.trim()) return;
+    if (!reply.trim() && files.length === 0) return;
     setError('');
     startTransition(async () => {
-      const res = await postMessage(ticket.id, reply);
+      let paths: string[] = [];
+      try { if (files.length) paths = await uploadTicketImages(files); }
+      catch { setError('Image upload failed. Try a smaller photo.'); return; }
+      const res = await postMessage(ticket.id, reply, paths);
       if (res && 'error' in res) setError(res.error || 'Failed to send.');
-      else { setReply(''); router.refresh(); }
+      else { setReply(''); setFiles([]); router.refresh(); }
     });
   };
 
@@ -98,6 +120,7 @@ export function TicketDetail({ ticket, messages, senderNames, storeName, storePh
               </div>
             </div>
             <div className="bg-slate-50 rounded-lg p-4 text-slate-700 whitespace-pre-line">{ticket.description}</div>
+            <Thumbs urls={descAttachments || []} />
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-6">
@@ -108,24 +131,28 @@ export function TicketDetail({ ticket, messages, senderNames, storeName, storePh
                 <div key={m.id} className={`flex ${m.sender_role === 'sp' ? 'justify-end' : 'justify-start'}`}>
                   <div className={`max-w-md rounded-lg p-3 ${m.sender_role === 'sp' ? 'bg-red-100 text-red-900' : 'bg-slate-100 text-slate-900'}`}>
                     <div className="text-xs font-semibold mb-1 opacity-70">{displayName(m)} · {formatDate(m.created_at)}</div>
-                    <div className="text-sm whitespace-pre-line">{m.body}</div>
+                    {m.body && <div className="text-sm whitespace-pre-line">{m.body}</div>}
+                    <Thumbs urls={(messageAttachments || {})[m.id] || []} />
                   </div>
                 </div>
               ))}
             </div>
             {!closed && (
-              <div className="flex gap-2 pt-3 border-t border-slate-100">
-                <input
-                  value={reply}
-                  onChange={e => setReply(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-                  placeholder="Type a reply…"
-                  className="flex-1 px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-red-500 outline-none"
-                  disabled={isPending}
-                />
-                <button onClick={send} disabled={isPending || !reply.trim()} className="bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white px-4 rounded-lg">
-                  <Send size={16}/>
-                </button>
+              <div className="pt-3 border-t border-slate-100 space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    value={reply}
+                    onChange={e => setReply(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+                    placeholder="Type a reply…"
+                    className="flex-1 px-3 py-2 border border-slate-200 rounded-lg focus:ring-2 focus:ring-red-500 outline-none"
+                    disabled={isPending}
+                  />
+                  <button onClick={send} disabled={isPending || (!reply.trim() && files.length === 0)} className="bg-red-600 hover:bg-red-700 disabled:bg-slate-300 text-white px-4 rounded-lg">
+                    <Send size={16}/>
+                  </button>
+                </div>
+                <ImagePicker files={files} onChange={setFiles} max={3} disabled={isPending} />
               </div>
             )}
             {error && <div className="text-rose-600 text-sm bg-rose-50 p-2 rounded mt-2">{error}</div>}

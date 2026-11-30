@@ -1,6 +1,5 @@
 'use server';
 
-import { redirect } from 'next/navigation';
 import { after } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -9,12 +8,24 @@ import { generateBotReply } from '@/lib/gemini';
 import { getSpocRouting } from '@/lib/spoc-routing';
 import type { TicketStatus } from '@/lib/types';
 
+// Record uploaded image paths against a ticket (or a specific message).
+// Only accepts paths inside the uploader's own storage folder (<uid>/...).
+async function insertAttachments(
+  supabase: any, ticketId: number, messageId: number | null, userId: string, paths: string[]
+) {
+  const clean = (paths || []).filter(p => typeof p === 'string' && p.startsWith(userId + '/'));
+  if (!clean.length) return;
+  await supabase.from('ticket_attachments').insert(
+    clean.map(p => ({ ticket_id: ticketId, message_id: messageId, path: p, uploaded_by: userId }))
+  );
+}
+
 export async function createTicket(input: {
   category: string;
   sub_category: string;
   other_title: string | null;
   description: string;
-}) {
+}, attachmentPaths: string[] = []) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: 'Not authenticated.' };
@@ -65,11 +76,16 @@ export async function createTicket(input: {
 
   if (error) return { error: error.message };
 
+  // Record any images attached at creation (on the ticket itself).
+  if (attachmentPaths?.length) {
+    await insertAttachments(supabase, created.id, null, user.id, attachmentPaths);
+  }
+
   // Fire-and-forget: bot reply + Slack SPOC alert
   // We don't await this so the SP isn't blocked
   botReplyAndAlert(supabase, created.id, created.ticket_code, profile.store_code, input).catch(console.error);
 
-  redirect(`/sp/tickets/${created.id}`);
+  return { ok: true, id: created.id as number };
 }
 
 async function botReplyAndAlert(
@@ -111,15 +127,12 @@ async function botReplyAndAlert(
   // Get SPOC routing (this reads from DB so admin changes take effect immediately)
   const routing = await getSpocRouting(input.category, input.sub_category);
 
-  // The Slack alert with SPOC tags is handled by pg_net trigger
-  // But we need to store the routing info for the enhanced trigger
-  // We'll use a ticket metadata approach — store routing in a comment
-  // Actually, the pg_net trigger already fires on INSERT, so we enhance it
-  // to query spoc_assignments directly. See Step 4 SQL below.
+  // The Slack alert with SPOC tags is handled by pg_net trigger.
 }
 
-export async function postMessage(ticketId: number, body: string) {
-  if (!body.trim()) return { error: 'Message cannot be empty.' };
+export async function postMessage(ticketId: number, body: string, attachmentPaths: string[] = []) {
+  const hasImages = Array.isArray(attachmentPaths) && attachmentPaths.length > 0;
+  if (!body.trim() && !hasImages) return { error: 'Message cannot be empty.' };
 
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -131,14 +144,19 @@ export async function postMessage(ticketId: number, body: string) {
 
   const senderRole = (profile.role === 'admin' || profile.role === 'asm') ? 'agent' : profile.role;
 
-  const { error } = await supabase.from('ticket_messages').insert({
+  const { data: msg, error } = await supabase.from('ticket_messages').insert({
     ticket_id: ticketId,
     sender_id: user.id,
     sender_role: senderRole,
     body: body.trim(),
-  });
+  }).select('id').single();
 
   if (error) return { error: error.message };
+
+  // Record any images attached to this reply.
+  if (hasImages) {
+    await insertAttachments(supabase, ticketId, msg.id, user.id, attachmentPaths);
+  }
 
   // Push: notify the store partner when someone other than the SP replies.
   if (senderRole !== 'sp') {

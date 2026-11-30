@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { Shell } from '@/app/components/Shell';
 import { TicketDetail } from '@/app/components/TicketDetail';
+import { loadTicketAttachmentUrls } from '@/lib/attachments';
 import { User } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import type { Ticket, TicketMessage, Store } from '@/lib/types';
@@ -29,12 +30,16 @@ export default async function SpTicketDetail({ params }: { params: Promise<{ id:
     for (const p of profs || []) senderNames[p.id] = p.full_name;
   }
 
+  const att = await loadTicketAttachmentUrls(ticketId);
+
   return (
     <Shell title="Store Partner" icon={<User size={20}/>} accent="red">
       <TicketDetail
         ticket={ticket}
         messages={messages || []}
         senderNames={senderNames}
+        descAttachments={att.desc}
+        messageAttachments={att.byMessage}
         storeName={ticket.stores?.name ?? ticket.store_code}
         backHref="/sp/tickets"
         canManage={false}
