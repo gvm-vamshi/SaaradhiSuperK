@@ -33,7 +33,7 @@ async function sendToTokens(tokens: string[], p: Payload) {
     tokens,
     notification: { title: p.title, body: p.body },
     data: p.path ? { path: p.path } : {},
-    android: { priority: 'high', notification: { sound: 'default', channelId: 'mitra_default' } },
+      android: { priority: 'high', notification: { sound: 'default' } },
   });
 
   // Remove tokens FCM reports as permanently invalid.
