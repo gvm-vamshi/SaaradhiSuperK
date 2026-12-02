@@ -31,10 +31,20 @@ export function NativeBridge() {
       if (perm.receive === 'prompt' || perm.receive === 'prompt-with-rationale') {
         perm = await PushNotifications.requestPermissions();
       }
-      if (perm.receive === 'granted') {
+            if (perm.receive === 'granted') {
+        try {
+          await PushNotifications.createChannel({
+            id: 'mitra_default',
+            name: 'Mitra alerts',
+            description: 'Ticket replies, campaigns and updates',
+            importance: 5,
+            visibility: 1,
+            sound: 'default',
+            vibration: true,
+          });
+        } catch { /* channel already exists */ }
         await PushNotifications.register();
       }
-
       const regSub = await PushNotifications.addListener('registration', async (token) => {
         try {
           await fetch('/api/push/register', {
