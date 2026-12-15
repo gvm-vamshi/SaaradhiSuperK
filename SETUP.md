@@ -1,49 +1,18 @@
-# Ticket image attachments — setup
+# Push tracking — setup (web only, no new APK)
 
-Lets SPs attach up to 3 photos (≤5 MB each, auto-compressed) when **raising a ticket**
-and on **replies**. Agents/admins/ASM/SAE see them in the ticket view. Works inside the
-Android app's WebView — **no APK rebuild needed**.
+1. Supabase → SQL Editor: run `supabase/migrations/0008_push_tracking.sql`.
+2. In the SaaradhiSuperK repo, replace/add:
+   - `lib/push.ts`  (replace)
+   - `app/components/NativeBridge.tsx`  (replace — also contains the sound/channel fix)
+   - `app/api/push/opened/route.ts`  (new)
+3. Commit → Vercel deploys.
+4. Test: send a broadcast from Admin → Notify, tap it on the phone,
+   then run query 3 in `QUERIES.sql` — you should see 1 notification, opens = 1.
 
-## 1. Supabase (once)
-Run `supabase/migrations/0007_ticket_attachments.sql` in the SQL Editor. It creates:
-- a **private** Storage bucket `ticket-attachments` + an upload policy (users write only to their own folder),
-- the `ticket_attachments` table + RLS (visible to anyone who can see the ticket).
-
-No env vars to add — it reuses the Supabase + `FIREBASE`/service-role setup already in place
-(`lib/supabase/admin.ts` must exist, which it does from the push work).
-
-## 2. Web code
-Add / replace these in **SaaradhiSuperK** (drag the `app`, `lib`, `supabase` folders):
-
-New files:
-- `lib/ticket-upload.ts` — client compress + direct-to-Storage upload
-- `lib/attachments.ts` — server: load attachments + sign URLs
-- `app/components/ImagePicker.tsx` — the picker UI
-
-Replacements:
-- `app/components/TicketDetail.tsx` — shows images on the description + each message, and adds the picker to the reply box
-- `app/sp/tickets/actions.ts` — `createTicket` and `postMessage` now accept image paths (and `createTicket` returns the new id instead of redirecting)
-- `app/sp/tickets/new/NewTicketWizard.tsx` — picker on the describe step; uploads then navigates
-- The six ticket detail pages (load attachments + pass to `TicketDetail`):
-  `app/sp/tickets/[id]/page.tsx`, `app/agent/tickets/[id]/page.tsx`,
-  `app/admin/[id]/page.tsx`, `app/admin/tickets/[id]/page.tsx`,
-  `app/sae/tickets/[id]/page.tsx`, `app/asm/tickets/[id]/page.tsx`
-
-Commit → Vercel redeploys. Because `createTicket` no longer redirects server-side, the
-wizard now navigates on the client — make sure you take the **new** `NewTicketWizard.tsx`.
-
-## 3. Test
-1. Raise a ticket as an SP → on the last step, tap the photo box, pick 1–3 images → Submit.
-2. Open the ticket → the photos show under the description. Agents see them too.
-3. Reply with a photo (text optional) → it appears in that message bubble.
-4. In the Android app: the picker opens the gallery; uploads work the same.
-
-## Notes
-- Images are compressed to ~1600 px / JPEG 0.7 in the browser before upload, so an 8 MB
-  phone photo becomes a few hundred KB — good for patchy networks.
-- The bucket is **private**; images are shown via 1-hour signed URLs minted server-side,
-  so only people who can see the ticket can view them.
-- Max 3 images per ticket and per reply, 5 MB each (tweak in `ImagePicker.tsx` / `0007` as needed).
-- The bot still doesn't *read* images (you chose not to) — they're stored for the agent to see.
-- Direct **camera capture** uses the gallery/file flow; if you later want a "take photo now"
-  button in the app, that may need an Android camera permission (small native change).
+Notes
+- Only notifications sent AFTER this deploy are tracked.
+- A tap is counted once per person per notification.
+- Opening the app without tapping the notification is not counted as an open.
+- Taps on notifications sent before this deploy have no log id and are ignored (they still deep-link).
+- The tap is recorded only when the person's app version contains NativeBridge from this bundle;
+  it ships via Vercel, so all installed apps get it the next time they open.
