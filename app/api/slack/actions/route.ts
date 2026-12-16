@@ -134,7 +134,20 @@ export async function POST(req: Request) {
   const ticketId = Number(action.value);
   const actionId: string = action.action_id;
   const slackUserId: string = payload.user?.id ?? '';
+  const responseUrl: string | undefined = payload.response_url;
+  // ts of the ticket's parent message in the channel (used to thread replies)
+  const parentTs: string | undefined = payload.container?.message_ts ?? payload.message?.ts;
   console.log('SLACK: action', actionId, 'ticket', ticketId, 'user', slackUserId);
+
+  // Private message only the clicker sees (no channel noise).
+  const whisper = async (text: string) => {
+    if (!responseUrl) return;
+    await fetch(responseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ response_type: 'ephemeral', replace_original: false, text }),
+    }).catch(() => {});
+  };
 
   let replyText = '';
   const stateValues = payload.state?.values ?? {};
@@ -148,30 +161,32 @@ export async function POST(req: Request) {
   const { data: spoc } = await db
     .from('spoc_assignments').select('person_name')
     .eq('slack_user_id', slackUserId).limit(1).maybeSingle();
-  const actorName = spoc?.person_name ?? 'SPOC';
+  const actorName = spoc?.person_name ?? payload.user?.name ?? 'SPOC';
 
   const { data: ticket, error: tErr } = await db
-    .from('tickets').select('id, ticket_code, first_response_at, status').eq('id', ticketId).single();
+    .from('tickets').select('id, ticket_code, first_response_at, status, slack_ts').eq('id', ticketId).single();
 
   if (tErr || !ticket) {
     console.error('SLACK: ticket lookup failed', tErr?.message);
-    await db.rpc('post_slack_confirmation', { p_text: `⚠️ Ticket not found (id ${ticketId}).` });
+    await whisper(`⚠️ Ticket not found (id ${ticketId}).`);
     return new Response('', { status: 200 });
   }
 
+  // Link older tickets to their channel message the first time someone clicks on them.
+  if (!ticket.slack_ts && parentTs) {
+    await db.from('tickets').update({ slack_ts: parentTs }).eq('id', ticketId);
+  }
+
   if (ticket.status === 'Resolved') {
-    await db.rpc('post_slack_confirmation', {
-      p_text: `ℹ️ *${ticket.ticket_code}* is already resolved. This action was ignored.`,
-    });
+    await db.rpc('slack_refresh', { p_ticket_id: ticketId });   // turn the card ✅ and remove buttons
+    await whisper(`ℹ️ *${ticket.ticket_code}* is already resolved — nothing was sent.`);
     return new Response('', { status: 200 });
   }
 
   const needsReply = actionId === 'send_message' || actionId === 'send_and_resolve';
 
   if (needsReply && !replyText) {
-    await db.rpc('post_slack_confirmation', {
-      p_text: `⚠️ <@${slackUserId}> — please type a reply before clicking that button on ${ticket.ticket_code}.`,
-    });
+    await whisper(`⚠️ Please type a reply before clicking that button on ${ticket.ticket_code}.`);
     return new Response('', { status: 200 });
   }
 
@@ -181,14 +196,19 @@ export async function POST(req: Request) {
       sender_id: BOT_ID,
       sender_role: 'agent',
       body: replyText,
+      source: 'slack',
     });
     if (msgErr) {
       console.error('SLACK: insert failed', msgErr.message);
-      await db.rpc('post_slack_confirmation', {
-        p_text: `❌ Failed to send on ${ticket.ticket_code}: ${msgErr.message}`,
-      });
+      await whisper(`❌ Failed to send on ${ticket.ticket_code}: ${msgErr.message}`);
       return new Response('', { status: 200 });
     }
+
+    // Thread note: what was sent and by whom.
+    await db.rpc('slack_thread_note', {
+      p_ticket_id: ticketId,
+      p_text: `💬 *Reply sent by ${actorName}* (Slack)\n> ${replyText.slice(0, 1500).replace(/\n/g, '\n> ')}`,
+    });
 
     // Push: notify the store partner that an agent replied from Slack.
     after(async () => {
@@ -204,25 +224,23 @@ export async function POST(req: Request) {
     });
   }
 
+  // Status change. The database then edits the channel card in place
+  // (✅ + buttons removed on resolve) and notes "Resolved by …" in the thread.
   const patch: Record<string, unknown> = {};
   if (actionId === 'send_and_resolve') {
     patch.status = 'Resolved';
     patch.resolved_at = new Date().toISOString();
+    patch.resolved_by = actorName;
   } else {
     patch.status = 'In Progress';
   }
   if (!ticket.first_response_at) patch.first_response_at = new Date().toISOString();
   await db.from('tickets').update(patch).eq('id', ticketId);
 
-  const confirmation =
-    actionId === 'send_and_resolve'
-      ? `✅ *${ticket.ticket_code}* resolved by ${actorName}\n> ${replyText.slice(0, 300)}`
-      : actionId === 'send_message'
-      ? `💬 *${ticket.ticket_code}* — reply sent by ${actorName}\n> ${replyText.slice(0, 300)}`
-      : `🔄 *${ticket.ticket_code}* marked In Progress by ${actorName}`;
+  if (actionId === 'mark_in_progress' && ticket.status !== 'In Progress') {
+    await db.rpc('slack_thread_note', { p_ticket_id: ticketId, p_text: `🔄 Marked *In Progress* by ${actorName}` });
+  }
 
-  await db.rpc('post_slack_confirmation', { p_text: confirmation });
   console.log('SLACK: done');
-
   return new Response('', { status: 200 });
 }
