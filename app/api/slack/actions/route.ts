@@ -11,19 +11,23 @@ export async function GET() {
   return new Response('slack actions route alive', { status: 200 });
 }
 
+// Accepts clicks from either Slack app: the ticket app (SLACK_SIGNING_SECRET)
+// and the bulk-order app (SLACK_SIGNING_SECRET_2).
 function verifySlack(raw: string, ts: string | null, sig: string | null): boolean {
-  const secret = process.env.SLACK_SIGNING_SECRET;
-  if (!secret) { console.error('SLACK: signing secret missing'); return false; }
+  const secrets = [process.env.SLACK_SIGNING_SECRET, process.env.SLACK_SIGNING_SECRET_2]
+    .filter((x): x is string => !!x);
+  if (!secrets.length) { console.error('SLACK: signing secret missing'); return false; }
   if (!ts || !sig) { console.error('SLACK: missing ts/sig headers'); return false; }
   if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) { console.error('SLACK: timestamp too old'); return false; }
 
-  const expected = 'v0=' + crypto.createHmac('sha256', secret).update(`v0:${ts}:${raw}`).digest('hex');
-  const a = Buffer.from(expected);
   const b = Buffer.from(sig);
-  if (a.length !== b.length) { console.error('SLACK: sig length mismatch'); return false; }
-  const ok = crypto.timingSafeEqual(a, b);
-  if (!ok) console.error('SLACK: sig mismatch');
-  return ok;
+  for (const secret of secrets) {
+    const expected = 'v0=' + crypto.createHmac('sha256', secret).update(`v0:${ts}:${raw}`).digest('hex');
+    const a = Buffer.from(expected);
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true;
+  }
+  console.error('SLACK: sig mismatch');
+  return false;
 }
 
 function admin() {
@@ -114,7 +118,7 @@ async function handleBulkAction(payload: any): Promise<Response> {
 
   // Only a Pending order can be decided (stops two people deciding at the same moment).
   const { data: updated } = await db.from('bulk_orders')
-    .update({ status, decided_at: new Date().toISOString(), approved_by: actorName, note: 'Slack: ' + actorName })
+    .update({ status, decided_at: new Date().toISOString(), approved_by: actorName, approved_by_slack: slackUserId, note: 'Slack: ' + actorName })
     .eq('id', id).eq('status', 'Pending')
     .select('id');
   if (!updated || !updated.length) {
