@@ -34,64 +34,123 @@ function admin() {
   );
 }
 
-// ---- Bulk-order buttons (Approve / Reject / Mark added) ----
+// ---- Bulk-order buttons (Approve / Reject) ----
+// One approval on Slack is final. Only the people named on the order can click:
+//   Regular -> Vamshi, Suvigna, Ranganadh
+//   Special (value > ₹10K AND a SKU > 10% of WH stock) -> Vineet, Udit
+// The list is stamped on each order by the Apps Script (from the sheet's "Approvers" tab).
+// Approved orders are written to the "Upload Data" sheet by the Apps Script within ~5 min.
+const BULK_APPROVERS: Record<'Regular' | 'Special', { id: string; name: string }[]> = {
+  Regular: [
+    { id: 'U0A42SMMAP4', name: 'Vamshi' },
+    { id: 'U08JNBQNVFB', name: 'Suvigna Shour' },
+    { id: 'U0AM1CRDP9Q', name: 'Ranganadh Kollapureddi' },
+  ],
+  Special: [
+    { id: 'U08TXDHQJ8M', name: 'Vineet Agrawal' },
+    { id: 'U04BC3T9HDM', name: 'Udit Vashist' },
+  ],
+};
+
+// For orders posted before approver lists were stamped on them.
+function fallbackTier(items: any[]): 'Regular' | 'Special' {
+  let value = 0, overStock = false;
+  for (const it of items || []) {
+    const qty = Number(it.qty) || 0;
+    value += qty * (Number(it.sp) || 0);
+    const stock = it.wh_stock === null || it.wh_stock === undefined ? null : Number(it.wh_stock);
+    if (stock !== null && qty > 0.1 * stock) overStock = true;
+  }
+  return value > 10000 && overStock ? 'Special' : 'Regular';
+}
+
 async function handleBulkAction(payload: any): Promise<Response> {
   const action = payload.actions?.[0];
   const id = Number(action?.value);
-  const statusMap: Record<string, string> = {
-    bulk_approve: 'Approved', bulk_reject: 'Rejected', bulk_added: 'Added',
-  };
-  const status = statusMap[action?.action_id];
-  if (!status || !id) return new Response('', { status: 200 });
-
-  const db = admin();
+  const actionId: string = action?.action_id ?? '';
   const slackUserId: string = payload.user?.id ?? '';
-  const { data: spoc } = await db
-    .from('spoc_assignments').select('person_name')
-    .eq('slack_user_id', slackUserId).limit(1).maybeSingle();
-  const actorName = spoc?.person_name ?? payload.user?.name ?? payload.user?.username ?? 'Team';
+  const responseUrl: string | undefined = payload.response_url;
 
-  await db.from('bulk_orders')
-    .update({ status, decided_at: new Date().toISOString(), note: 'Slack: ' + actorName })
-    .eq('id', id);
-
-  const { data: o } = await db.from('bulk_orders')
-    .select('order_code, store_name, store_code, delivery_date, items, line_count, total_qty, status')
-    .eq('id', id).single();
-
-  const responseUrl: string = payload.response_url;
-  if (responseUrl && o) {
-    const itemLines = (o.items || []).map((it: any) => `• ${it.name}  ×  ${it.qty}`).join('\n');
-    const emoji: Record<string, string> = { Approved: '🟦', Rejected: '🟥', Added: '🟩' };
-    const blocks: any[] = [
-      { type: 'header', text: { type: 'plain_text', text: `🧾 Bulk order — ${o.store_name}` } },
-      { type: 'section', text: { type: 'mrkdwn', text:
-        `*Order:* ${o.order_code}\n*Delivery date:* ${o.delivery_date}\n*Lines:* ${o.line_count}   *Total qty:* ${o.total_qty}` } },
-      { type: 'section', text: { type: 'mrkdwn', text: `*Items:*\n${itemLines}` } },
-    ];
-    if (o.status === 'Approved') {
-      blocks.push({
-        type: 'actions', block_id: `bulk_${id}`,
-        elements: [{
-          type: 'button', action_id: 'bulk_added', style: 'primary',
-          text: { type: 'plain_text', text: '📦 Mark added to cart' }, value: String(id),
-        }],
-      });
-    }
-    blocks.push({
-      type: 'context',
-      elements: [{ type: 'mrkdwn', text: `${emoji[o.status] || ''} Status: *${o.status}* — by ${actorName}` }],
-    });
-
+  const whisper = async (text: string) => {
+    if (!responseUrl) return;
     await fetch(responseUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ replace_original: true, blocks }),
-    });
+      body: JSON.stringify({ response_type: 'ephemeral', replace_original: false, text }),
+    }).catch(() => {});
+  };
+
+  if (!id) return new Response('', { status: 200 });
+  if (actionId === 'bulk_added') {
+    await whisper('ℹ️ This step is automatic now: approved orders go to the Upload Data sheet on their own.');
+    return new Response('', { status: 200 });
+  }
+  const status = actionId === 'bulk_approve' ? 'Approved' : actionId === 'bulk_reject' ? 'Rejected' : null;
+  if (!status) return new Response('', { status: 200 });
+
+  const db = admin();
+  const { data: o } = await db.from('bulk_orders')
+    .select('order_code, store_name, store_code, delivery_date, items, line_count, total_qty, status, approval_tier, approver_ids, approved_by')
+    .eq('id', id).single();
+  if (!o) { await whisper('⚠️ Bulk order not found.'); return new Response('', { status: 200 }); }
+
+  if (o.status !== 'Pending') {
+    await whisper(`ℹ️ *${o.order_code}* is already *${o.status}*${o.approved_by ? ' by ' + o.approved_by : ''}. Nothing changed.`);
+    return new Response('', { status: 200 });
   }
 
-  // Push: notify the store partner of the Slack decision.
-  if (o?.store_code) {
+  // Who may decide on this order
+  const tier: 'Regular' | 'Special' = (o.approval_tier === 'Special' || o.approval_tier === 'Regular')
+    ? o.approval_tier : fallbackTier(o.items);
+  const allowed: string[] = (o.approver_ids && o.approver_ids.length)
+    ? o.approver_ids : BULK_APPROVERS[tier].map(a => a.id);
+  if (!allowed.includes(slackUserId)) {
+    await whisper(`🔒 Only ${allowed.map(u => `<@${u}>`).join(', ')} can approve or reject *${o.order_code}* (${tier} approval).`);
+    return new Response('', { status: 200 });
+  }
+
+  const known = [...BULK_APPROVERS.Regular, ...BULK_APPROVERS.Special].find(a => a.id === slackUserId);
+  const actorName = known?.name ?? payload.user?.real_name ?? payload.user?.name ?? 'Approver';
+
+  // Only a Pending order can be decided (stops two people deciding at the same moment).
+  const { data: updated } = await db.from('bulk_orders')
+    .update({ status, decided_at: new Date().toISOString(), approved_by: actorName, note: 'Slack: ' + actorName })
+    .eq('id', id).eq('status', 'Pending')
+    .select('id');
+  if (!updated || !updated.length) {
+    await whisper(`ℹ️ *${o.order_code}* was just decided by someone else. Nothing changed.`);
+    return new Response('', { status: 200 });
+  }
+
+  // Keep the original message (value, stock, 30-day sales) and swap the buttons for the decision.
+  if (responseUrl) {
+    const original: any[] = Array.isArray(payload.message?.blocks) ? payload.message.blocks : [];
+    let blocks = original.filter(b => b.type !== 'actions' && b.type !== 'context');
+    if (!blocks.length) {
+      const itemLines = (o.items || []).map((it: any) => `• ${it.name}  ×  ${it.qty}`).join('\n');
+      blocks = [
+        { type: 'header', text: { type: 'plain_text', text: `🧾 Bulk order — ${o.store_name}` } },
+        { type: 'section', text: { type: 'mrkdwn', text:
+          `*Order:* ${o.order_code}\n*Delivery date:* ${o.delivery_date}\n*Lines:* ${o.line_count}   *Total qty:* ${o.total_qty}` } },
+        { type: 'section', text: { type: 'mrkdwn', text: `*Items:*\n${itemLines}` } },
+      ];
+    }
+    const stamp = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    blocks.push({
+      type: 'context',
+      elements: [{ type: 'mrkdwn', text: status === 'Approved'
+        ? `✅ *Approved* by ${actorName} · ${stamp} — SKUs will be added to the Upload Data sheet within 5 minutes.`
+        : `✖ *Rejected* by ${actorName} · ${stamp}` }],
+    });
+    await fetch(responseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ replace_original: true, text: `Bulk order ${o.order_code} ${status.toLowerCase()} by ${actorName}`, blocks }),
+    }).catch(() => {});
+  }
+
+  // Push: notify the store partner of the decision.
+  if (o.store_code) {
     after(async () => {
       await notifyStore(o.store_code, {
         title: `Bulk order ${status.toLowerCase()}`,
